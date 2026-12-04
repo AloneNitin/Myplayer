@@ -25,6 +25,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,7 +47,13 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import android.media.MediaMetadataRetriever
+
+private data class CloudTrack(val id: String, val title: String, val artist: String, val album: String, val audioUrl: String, val coverUrl: String) {
+    fun mediaItem() = MediaItem.Builder().setMediaId("cloud:$id").setUri(audioUrl)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album).build()).build()
+}
 
 private data class Track(val id: Long, val title: String, val artist: String, val album: String, val uri: Uri) {
     fun mediaItem() = MediaItem.Builder().setMediaId(id.toString()).setUri(uri)
@@ -67,6 +75,8 @@ private fun MyPlayerApp() {
     val panel = Color(0xFF211B35)
     val purple = Color(0xFFB69CFF)
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var cloudTracks by remember { mutableStateOf<List<CloudTrack>>(emptyList()) }
+    var cloudStatus by remember { mutableStateOf("Connecting to cloud library…") }
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf("Songs") }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
@@ -98,6 +108,37 @@ private fun MyPlayerApp() {
             tracks = found
             message = if (found.isEmpty()) "No songs found. Add music files to your phone and tap refresh." else ""
         } else message = "Allow music access to scan your phone."
+    }
+
+    DisposableEffect(Unit) {
+        var registration: ListenerRegistration? = null
+        var disposed = false
+        fun listenToCloud() {
+            if (disposed) return
+            registration = FirebaseFirestore.getInstance().collection("songs")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        cloudStatus = "Cloud library unavailable: ${error.localizedMessage ?: "Try again later."}"
+                    } else {
+                        cloudTracks = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                            val audio = doc.getString("audioUrl")?.takeIf { it.startsWith("https://") } ?: return@mapNotNull null
+                            CloudTrack(doc.id, doc.getString("title") ?: "Unknown title",
+                                doc.getString("artist") ?: "Unknown artist", doc.getString("album") ?: "Single",
+                                audio, doc.getString("coverUrl") ?: "")
+                        }
+                        cloudStatus = if (cloudTracks.isEmpty()) "No cloud songs yet. Upload one from the Upload tab." else ""
+                    }
+                }
+        }
+        val auth = FirebaseAuth.getInstance()
+        if (auth.currentUser != null) listenToCloud()
+        else auth.signInAnonymously()
+            .addOnSuccessListener { listenToCloud() }
+            .addOnFailureListener { cloudStatus = "Cloud sign-in failed. Check your internet connection." }
+        onDispose {
+            disposed = true
+            registration?.remove()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -235,7 +276,7 @@ private fun MyPlayerApp() {
                     }
                     if (message.isNotEmpty()) Text(message, color = Color.LightGray, modifier = Modifier.padding(12.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        items(filtered, key = { it.id }) { track ->
+                        items(filtered, key = { "local-${it.id}" }) { track ->
                             Row(Modifier.fillMaxWidth().background(if (currentId == track.id.toString()) Color(0xFF302847) else Color.Transparent, RoundedCornerShape(12.dp))
                                 .clickable { playFrom(filtered, track) }.padding(horizontal = 10.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(42.dp).background(Color(0xFF302847), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
@@ -252,6 +293,45 @@ private fun MyPlayerApp() {
                                 }
                                 Icon(if (currentId == track.id.toString() && isPlaying) Icons.Default.Equalizer else Icons.Default.PlayArrow,
                                     "Play", tint = purple)
+                            }
+                        }
+                        if (tab == "Songs" && selectedAlbum == null) {
+                            item {
+                                Text("COMMUNITY CLOUD MUSIC", color = purple, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
+                                if (cloudStatus.isNotEmpty()) Text(cloudStatus, color = Color.LightGray,
+                                    fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+                            }
+                            items(cloudTracks.filter {
+                                it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
+                            }, key = { "cloud-${it.id}" }) { cloud ->
+                                Row(Modifier.fillMaxWidth().clickable {
+                                    val player = controller
+                                    if (player != null) {
+                                        player.setMediaItem(cloud.mediaItem())
+                                        player.prepare()
+                                        player.play()
+                                    } else {
+                                        message = "Player is starting. Please try again."
+                                    }
+                                }.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (cloud.coverUrl.isNotBlank()) {
+                                        AsyncImage(model = cloud.coverUrl, contentDescription = "Cover for ${cloud.title}",
+                                            modifier = Modifier.size(46.dp).background(Color(0xFF302847), RoundedCornerShape(10.dp)),
+                                            contentScale = ContentScale.Crop)
+                                    } else {
+                                        Box(Modifier.size(46.dp).background(Color(0xFF302847), RoundedCornerShape(10.dp)),
+                                            contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.MusicNote, null, tint = purple)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(cloud.title, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text("${cloud.artist} · ${cloud.album}", color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
+                                    }
+                                    Icon(Icons.Default.CloudDone, "Cloud song", tint = purple)
+                                }
                             }
                         }
                     }
