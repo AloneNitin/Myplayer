@@ -351,10 +351,10 @@ private fun uploadToCloudinary(context: android.content.Context, uri: Uri): Pair
         val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
             ?.bufferedReader()?.use { it.readText() }.orEmpty()
         if (code in 200..299) {
-            val secureUrl = Regex("\\"secure_url\\"\\\\s*:\\\\s*\\"([^\\"]+)\\"").find(body)?.groupValues?.get(1)
+            val secureUrl = org.json.JSONObject(body).optString("secure_url").takeIf { it.isNotBlank() }
             "Music uploaded successfully to Cloudinary." to secureUrl
         } else {
-            val detail = Regex("\\"message\\"\\\\s*:\\\\s*\\"([^\\"]+)\\"").find(body)?.groupValues?.get(1)
+            val detail = org.json.JSONObject(body).optString("message").takeIf { it.isNotBlank() }
             ("Upload failed (" + code + "): " + (detail ?: "Check that the Cloudinary preset is unsigned and allows audio uploads.")) to null
         }
     } catch (e: Exception) {
