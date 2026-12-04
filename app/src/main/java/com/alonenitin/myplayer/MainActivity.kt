@@ -30,6 +30,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.DataOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -159,9 +165,9 @@ private fun MyPlayerApp() {
                     }
                 }
                 NavigationBar(containerColor = dark) {
-                    listOf("Songs", "Albums", "Favorites").forEach { item ->
+                    listOf("Songs", "Albums", "Favorites", "Upload").forEach { item ->
                         NavigationBarItem(selected = tab == item, onClick = { tab = item; selectedAlbum = null },
-                            icon = { Icon(when(item) { "Albums" -> Icons.Default.Album; "Favorites" -> Icons.Default.Favorite; else -> Icons.Default.MusicNote }, null) },
+                            icon = { Icon(when(item) { "Albums" -> Icons.Default.Album; "Favorites" -> Icons.Default.Favorite; "Upload" -> Icons.Default.CloudUpload; else -> Icons.Default.MusicNote }, null) },
                             label = { Text(item) })
                     }
                 }
@@ -186,7 +192,7 @@ private fun MyPlayerApp() {
                     placeholder = { Text("Search songs, artists, albums") }, leadingIcon = { Icon(Icons.Default.Search, null) },
                     singleLine = true, shape = RoundedCornerShape(16.dp))
                 Spacer(Modifier.height(12.dp))
-                if (tab == "Albums" && selectedAlbum == null) {
+                if (tab == "Upload") {\n                    CloudUploadScreen()\n                } else if (tab == "Albums" && selectedAlbum == null) {
                     Text("YOUR ALBUMS · ${albums.size}", color = purple, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(albums) { album ->
@@ -246,5 +252,114 @@ private fun MyPlayerApp() {
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun CloudUploadScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pickedUri by remember { mutableStateOf<Uri?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Share your music with the MyPlayer community.") }
+    var uploadedUrl by remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        pickedUri = uri
+        uploadedUrl = null
+        status = if (uri != null) "Audio selected. Ready to upload." else "No file selected."
+    }
+    Column(Modifier.fillMaxSize().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("UPLOAD MUSIC", color = Color(0xFFB69CFF), fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+        Text("Add music to the cloud", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+        Text("Choose an audio file from your phone. Your upload will be stored in MyPlayer's Cloudinary media library.", color = Color.LightGray)
+        Surface(color = Color(0xFF211B35), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Default.AudioFile, null, tint = Color(0xFFB69CFF), modifier = Modifier.size(42.dp))
+                Text(pickedUri?.lastPathSegment ?: "No audio file selected", fontWeight = FontWeight.SemiBold, maxLines = 2)
+                OutlinedButton(onClick = { picker.launch("audio/*") }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                    Icon(Icons.Default.FolderOpen, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Choose audio file")
+                }
+                Button(onClick = {
+                    val uri = pickedUri ?: return@Button
+                    busy = true
+                    status = "Uploading… please keep the app open."
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { uploadToCloudinary(context, uri) }
+                        busy = false
+                        status = result.first
+                        uploadedUrl = result.second
+                    }
+                }, modifier = Modifier.fillMaxWidth(), enabled = pickedUri != null && !busy) {
+                    if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.CloudUpload, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (busy) "Uploading…" else "Upload to MyPlayer")
+                }
+            }
+        }
+        Text(status, color = Color.LightGray)
+        uploadedUrl?.let { url ->
+            Text("Upload complete. Cloud file URL:", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold)
+            Text(url, color = Color.White, fontSize = 12.sp)
+        }
+        Text("Only upload music you own or have permission to share. Upload limits and file rules are controlled by the storage service.", color = Color.Gray, fontSize = 12.sp)
+    }
+}
+
+private fun uploadToCloudinary(context: android.content.Context, uri: Uri): Pair<String, String?> {
+    val cloudName = "tzkdz2k2"
+    val uploadPreset = "Myplayer"
+    val boundary = "----MyPlayer" + System.currentTimeMillis()
+    var connection: HttpURLConnection? = null
+    return try {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: "audio/mpeg"
+        val fileName = (uri.lastPathSegment ?: "myplayer-audio").substringAfterLast('/')
+        connection = (URL("https://api.cloudinary.com/v1_1/" + cloudName + "/auto/upload").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 30000
+            readTimeout = 60000
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary)
+        }
+        DataOutputStream(connection.outputStream).use { out ->
+            fun field(name: String, value: String) {
+                out.writeBytes("--" + boundary + "\\r\\n")
+                out.writeBytes("Content-Disposition: form-data; name=\\"" + name + "\\"\\r\\n\\r\\n")
+                out.write(value.toByteArray(Charsets.UTF_8))
+                out.writeBytes("\\r\\n")
+            }
+            field("upload_preset", uploadPreset)
+            out.writeBytes("--" + boundary + "\\r\\n")
+            out.writeBytes("Content-Disposition: form-data; name=\\"file\\"; filename=\\"" + fileName.replace("\\"", "") + "\\"\\r\\n")
+            out.writeBytes("Content-Type: " + mime + "\\r\\n\\r\\n")
+            resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    out.write(buffer, 0, count)
+                }
+            } ?: throw IllegalStateException("Cannot read the selected file.")
+            out.writeBytes("\\r\\n--" + boundary + "--\\r\\n")
+            out.flush()
+        }
+        val code = connection.responseCode
+        val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code in 200..299) {
+            val secureUrl = Regex("\\"secure_url\\"\\\\s*:\\\\s*\\"([^\\"]+)\\"").find(body)?.groupValues?.get(1)
+            "Music uploaded successfully to Cloudinary." to secureUrl
+        } else {
+            val detail = Regex("\\"message\\"\\\\s*:\\\\s*\\"([^\\"]+)\\"").find(body)?.groupValues?.get(1)
+            ("Upload failed (" + code + "): " + (detail ?: "Check that the Cloudinary preset is unsigned and allows audio uploads.")) to null
+        }
+    } catch (e: Exception) {
+        ("Upload error: " + (e.message ?: "Please try again.")) to null
+    } finally {
+        connection?.disconnect()
     }
 }
