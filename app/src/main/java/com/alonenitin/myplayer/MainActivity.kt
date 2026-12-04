@@ -192,7 +192,9 @@ private fun MyPlayerApp() {
                     placeholder = { Text("Search songs, artists, albums") }, leadingIcon = { Icon(Icons.Default.Search, null) },
                     singleLine = true, shape = RoundedCornerShape(16.dp))
                 Spacer(Modifier.height(12.dp))
-                if (tab == "Upload") {\n                    CloudUploadScreen()\n                } else if (tab == "Albums" && selectedAlbum == null) {
+                if (tab == "Upload") {
+                    CloudUploadScreen()
+                } else if (tab == "Albums" && selectedAlbum == null) {
                     Text("YOUR ALBUMS · ${albums.size}", color = purple, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(albums) { album ->
