@@ -206,6 +206,21 @@ private fun MyPlayerApp() {
                         if (selectedAlbum != null) TextButton(onClick = { selectedAlbum = null }) { Text("All songs") }
                         Text("${filtered.size} tracks", color = Color.LightGray, fontSize = 12.sp)
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(selected = shuffle, onClick = {
+                            shuffle = !shuffle
+                            controller?.shuffleModeEnabled = shuffle
+                        }, label = { Text("Shuffle") }, leadingIcon = { Icon(Icons.Default.Shuffle, null) })
+                        FilterChip(selected = repeat != Player.REPEAT_MODE_OFF, onClick = {
+                            repeat = when (repeat) {
+                                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                                else -> Player.REPEAT_MODE_OFF
+                            }
+                            controller?.repeatMode = repeat
+                        }, label = { Text(when (repeat) { Player.REPEAT_MODE_ALL -> "Repeat all"; Player.REPEAT_MODE_ONE -> "Repeat one"; else -> "Repeat off" }) },
+                            leadingIcon = { Icon(Icons.Default.Repeat, null) })
+                    }
                     if (message.isNotEmpty()) Text(message, color = Color.LightGray, modifier = Modifier.padding(12.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(filtered, key = { it.id }) { track ->
