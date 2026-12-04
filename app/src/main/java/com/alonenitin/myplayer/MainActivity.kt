@@ -357,13 +357,10 @@ private fun CloudUploadScreen() {
     var status by remember { mutableStateOf("Share your music with the MyPlayer community.") }
 
     LaunchedEffect(Unit) {
-        if (auth.currentUser != null) {
-            authReady = true
-        } else {
-            auth.signInAnonymously()
-                .addOnSuccessListener { authReady = true }
-                .addOnFailureListener { status = "Firebase sign-in failed: ${it.localizedMessage ?: "Please try again."}" }
-        }
+        if (auth.currentUser != null) authReady = true
+        else auth.signInAnonymously()
+            .addOnSuccessListener { authReady = true }
+            .addOnFailureListener { status = "Firebase sign-in failed: ${it.localizedMessage ?: "Please try again."}" }
     }
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -390,85 +387,137 @@ private fun CloudUploadScreen() {
         if (uri != null) status = "Cover image selected."
     }
 
-    Column(Modifier.fillMaxSize().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("UPLOAD MUSIC", color = Color(0xFFB69CFF), fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
-        Text("Add music to the cloud", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
-        Text("Add a title, artist and optional cover. MyPlayer saves the catalogue details to Firebase.", color = Color.LightGray)
-        Surface(color = Color(0xFF211B35), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Default.AudioFile, null, tint = Color(0xFFB69CFF), modifier = Modifier.size(42.dp))
-                Text(pickedUri?.lastPathSegment ?: "No audio file selected", fontWeight = FontWeight.SemiBold, maxLines = 2)
-                OutlinedButton(onClick = { audioPicker.launch("audio/*") }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
-                    Icon(Icons.Default.FolderOpen, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Choose audio file")
-                }
-                OutlinedTextField(value = title, onValueChange = { title = it }, modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Song title") }, singleLine = true)
-                OutlinedTextField(value = artist, onValueChange = { artist = it }, modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Artist") }, singleLine = true)
-                OutlinedButton(onClick = { coverPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
-                    Icon(Icons.Default.Image, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (coverUri == null) "Choose cover image (optional)" else "Change cover image")
-                }
-                Button(onClick = {
-                    val audio = pickedUri ?: return@Button
-                    if (title.isBlank() || artist.isBlank()) {
-                        status = "Please enter the song title and artist."
-                        return@Button
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Text("MAKE IT YOURS", color = Color(0xFFB69CFF), fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 2.sp, fontSize = 12.sp)
+            Text("Upload your music", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Add tracks to your community library with artwork and artist details.",
+                color = Color.LightGray, fontSize = 14.sp)
+        }
+        item {
+            Surface(color = Color(0xFF211B35), shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(54.dp).background(Color(0xFF392D59), RoundedCornerShape(15.dp)),
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.AudioFile, null, tint = Color(0xFFB69CFF),
+                                modifier = Modifier.size(30.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Audio track", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Text(if (pickedUri == null) "Choose a song from your device"
+                                else (pickedUri?.lastPathSegment ?: "Audio selected").substringAfterLast('/'),
+                                color = Color.LightGray, fontSize = 12.sp, maxLines = 2)
+                        }
                     }
-                    busy = true
-                    status = "Uploading… please keep the app open."
-                    scope.launch {
-                        val audioResult = withContext(Dispatchers.IO) { uploadToCloudinary(context, audio) }
-                        if (audioResult.second == null) {
-                            status = audioResult.first
-                            busy = false
-                            return@launch
-                        }
-                        val coverResult = coverUri?.let { withContext(Dispatchers.IO) { uploadToCloudinary(context, it) } }
-                        if (coverResult != null && coverResult.second == null) {
-                            status = "Audio uploaded, but cover upload failed: ${coverResult.first}"
-                            busy = false
-                            return@launch
-                        }
-                        val userId = auth.currentUser?.uid
-                        if (userId == null) {
-                            status = "Audio uploaded, but Firebase sign-in is unavailable. Please reopen the app."
-                            busy = false
-                            return@launch
-                        }
-                        val song = hashMapOf(
-                            "title" to title.trim(),
-                            "artist" to artist.trim(),
-                            "album" to "Single",
-                            "audioUrl" to audioResult.second,
-                            "coverUrl" to (coverResult?.second ?: ""),
-                            "uploadedBy" to userId,
-                            "createdAt" to FieldValue.serverTimestamp()
-                        )
-                        firestore.collection("songs").add(song)
-                            .addOnSuccessListener {
-                                status = "Successfully uploaded"
-                                busy = false
-                            }
-                            .addOnFailureListener { error ->
-                                status = "Audio uploaded, but saving song details failed: ${error.localizedMessage ?: "Check Firestore rules."}"
-                                busy = false
-                            }
+                    OutlinedButton(onClick = { audioPicker.launch("audio/*") },
+                        modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                        Icon(Icons.Default.FolderOpen, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (pickedUri == null) "Choose audio file" else "Change audio file")
                     }
-                }, modifier = Modifier.fillMaxWidth(), enabled = pickedUri != null && !busy && authReady) {
-                    if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Default.CloudUpload, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (busy) "Uploading…" else "Upload to MyPlayer")
+                    HorizontalDivider(color = Color(0xFF403653))
+                    Text("TRACK DETAILS", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp, letterSpacing = 1.5.sp)
+                    OutlinedTextField(value = title, onValueChange = { title = it },
+                        modifier = Modifier.fillMaxWidth(), label = { Text("Song title") }, singleLine = true)
+                    OutlinedTextField(value = artist, onValueChange = { artist = it },
+                        modifier = Modifier.fillMaxWidth(), label = { Text("Artist") }, singleLine = true)
+                    Text("COVER ART", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp, letterSpacing = 1.5.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (coverUri != null) {
+                            AsyncImage(model = coverUri, contentDescription = "Selected cover art",
+                                modifier = Modifier.size(64.dp).background(Color(0xFF302847), RoundedCornerShape(12.dp)),
+                                contentScale = ContentScale.Crop)
+                            Spacer(Modifier.width(12.dp))
+                        } else {
+                            Box(Modifier.size(64.dp).background(Color(0xFF302847), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Album, null, tint = Color(0xFFB69CFF),
+                                    modifier = Modifier.size(30.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        OutlinedButton(onClick = { coverPicker.launch("image/*") },
+                            modifier = Modifier.weight(1f), enabled = !busy) {
+                            Icon(Icons.Default.Image, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (coverUri == null) "Add cover image" else "Change cover")
+                        }
+                    }
+                    Button(onClick = {
+                        val audio = pickedUri ?: return@Button
+                        if (title.isBlank() || artist.isBlank()) {
+                            status = "Please enter the song title and artist."
+                            return@Button
+                        }
+                        busy = true
+                        status = "Uploading… please keep the app open."
+                        scope.launch {
+                            val audioResult = withContext(Dispatchers.IO) { uploadToCloudinary(context, audio) }
+                            if (audioResult.second == null) {
+                                status = audioResult.first
+                                busy = false
+                                return@launch
+                            }
+                            val coverResult = coverUri?.let { withContext(Dispatchers.IO) { uploadToCloudinary(context, it) } }
+                            if (coverResult != null && coverResult.second == null) {
+                                status = "Audio uploaded, but cover upload failed: ${coverResult.first}"
+                                busy = false
+                                return@launch
+                            }
+                            val userId = auth.currentUser?.uid
+                            if (userId == null) {
+                                status = "Audio uploaded, but Firebase sign-in is unavailable. Please reopen the app."
+                                busy = false
+                                return@launch
+                            }
+                            val song = hashMapOf(
+                                "title" to title.trim(), "artist" to artist.trim(), "album" to "Single",
+                                "audioUrl" to audioResult.second, "coverUrl" to (coverResult?.second ?: ""),
+                                "uploadedBy" to userId, "createdAt" to FieldValue.serverTimestamp()
+                            )
+                            firestore.collection("songs").add(song)
+                                .addOnSuccessListener {
+                                    status = "Successfully uploaded"
+                                    pickedUri = null
+                                    coverUri = null
+                                    title = ""
+                                    artist = ""
+                                    busy = false
+                                }
+                                .addOnFailureListener { error ->
+                                    status = "Audio uploaded, but saving song details failed: ${error.localizedMessage ?: "Check Firestore rules."}"
+                                    busy = false
+                                }
+                        }
+                    }, modifier = Modifier.fillMaxWidth().height(52.dp),
+                        enabled = pickedUri != null && !busy && authReady) {
+                        if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.CloudUpload, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (busy) "Uploading…" else "Upload to MyPlayer",
+                            fontWeight = FontWeight.Bold)
+                    }
+                    if (!authReady) Text("Connecting securely to Firebase…",
+                        color = Color.LightGray, fontSize = 12.sp)
                 }
-                if (!authReady) Text("Connecting securely to Firebase…", color = Color.LightGray, fontSize = 12.sp)
             }
         }
-        Text(status, color = Color.LightGray)
-        Text("Only upload music you own or have permission to share.", color = Color.Gray, fontSize = 12.sp)
+        item {
+            Text(status, color = if (status == "Successfully uploaded") Color(0xFF9BE7B0) else Color.LightGray,
+                fontSize = 13.sp)
+            Text("Only upload music you own or have permission to share.",
+                color = Color.Gray, fontSize = 12.sp)
+        }
     }
 }
 
