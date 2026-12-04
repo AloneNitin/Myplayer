@@ -42,6 +42,10 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import android.media.MediaMetadataRetriever
 
 private data class Track(val id: Long, val title: String, val artist: String, val album: String, val uri: Uri) {
     fun mediaItem() = MediaItem.Builder().setMediaId(id.toString()).setUri(uri)
@@ -262,52 +266,129 @@ private fun MyPlayerApp() {
 private fun CloudUploadScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val auth = remember { FirebaseAuth.getInstance() }
+    val firestore = remember { FirebaseFirestore.getInstance() }
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
+    var coverUri by remember { mutableStateOf<Uri?>(null) }
+    var title by remember { mutableStateOf("") }
+    var artist by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var authReady by remember { mutableStateOf(auth.currentUser != null) }
     var status by remember { mutableStateOf("Share your music with the MyPlayer community.") }
-    var uploadedUrl by remember { mutableStateOf<String?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        pickedUri = uri
-        uploadedUrl = null
-        status = if (uri != null) "Audio selected. Ready to upload." else "No file selected."
+
+    LaunchedEffect(Unit) {
+        if (auth.currentUser != null) {
+            authReady = true
+        } else {
+            auth.signInAnonymously()
+                .addOnSuccessListener { authReady = true }
+                .addOnFailureListener { status = "Firebase sign-in failed: ${it.localizedMessage ?: "Please try again."}" }
+        }
     }
-    Column(Modifier.fillMaxSize().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        pickedUri = uri
+        if (uri != null) {
+            try {
+                val retriever = MediaMetadataRetriever()
+                retriever.setDataSource(context, uri)
+                title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.takeIf { it.isNotBlank() } ?: (uri.lastPathSegment ?: "Unknown title").substringAfterLast('/')
+                artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?.takeIf { it.isNotBlank() } ?: "Unknown artist"
+                retriever.release()
+                status = "Audio selected. Check the title and artist, then upload."
+            } catch (_: Exception) {
+                title = (uri.lastPathSegment ?: "Unknown title").substringAfterLast('/').substringBeforeLast('.')
+                artist = "Unknown artist"
+                status = "Audio selected. Enter the title and artist."
+            }
+        } else status = "No audio file selected."
+    }
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        coverUri = uri
+        if (uri != null) status = "Cover image selected."
+    }
+
+    Column(Modifier.fillMaxSize().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("UPLOAD MUSIC", color = Color(0xFFB69CFF), fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
         Text("Add music to the cloud", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
-        Text("Choose an audio file from your phone. Your upload will be stored in MyPlayer's Cloudinary media library.", color = Color.LightGray)
+        Text("Add a title, artist and optional cover. MyPlayer saves the catalogue details to Firebase.", color = Color.LightGray)
         Surface(color = Color(0xFF211B35), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Default.AudioFile, null, tint = Color(0xFFB69CFF), modifier = Modifier.size(42.dp))
                 Text(pickedUri?.lastPathSegment ?: "No audio file selected", fontWeight = FontWeight.SemiBold, maxLines = 2)
-                OutlinedButton(onClick = { picker.launch("audio/*") }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                OutlinedButton(onClick = { audioPicker.launch("audio/*") }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
                     Icon(Icons.Default.FolderOpen, null)
                     Spacer(Modifier.width(8.dp))
                     Text("Choose audio file")
                 }
+                OutlinedTextField(value = title, onValueChange = { title = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Song title") }, singleLine = true)
+                OutlinedTextField(value = artist, onValueChange = { artist = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Artist") }, singleLine = true)
+                OutlinedButton(onClick = { coverPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                    Icon(Icons.Default.Image, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (coverUri == null) "Choose cover image (optional)" else "Change cover image")
+                }
                 Button(onClick = {
-                    val uri = pickedUri ?: return@Button
+                    val audio = pickedUri ?: return@Button
+                    if (title.isBlank() || artist.isBlank()) {
+                        status = "Please enter the song title and artist."
+                        return@Button
+                    }
                     busy = true
                     status = "Uploading… please keep the app open."
                     scope.launch {
-                        val result = withContext(Dispatchers.IO) { uploadToCloudinary(context, uri) }
-                        busy = false
-                        status = result.first
-                        uploadedUrl = result.second
+                        val audioResult = withContext(Dispatchers.IO) { uploadToCloudinary(context, audio) }
+                        if (audioResult.second == null) {
+                            status = audioResult.first
+                            busy = false
+                            return@launch
+                        }
+                        val coverResult = coverUri?.let { withContext(Dispatchers.IO) { uploadToCloudinary(context, it) } }
+                        if (coverResult != null && coverResult.second == null) {
+                            status = "Audio uploaded, but cover upload failed: ${coverResult.first}"
+                            busy = false
+                            return@launch
+                        }
+                        val userId = auth.currentUser?.uid
+                        if (userId == null) {
+                            status = "Audio uploaded, but Firebase sign-in is unavailable. Please reopen the app."
+                            busy = false
+                            return@launch
+                        }
+                        val song = hashMapOf(
+                            "title" to title.trim(),
+                            "artist" to artist.trim(),
+                            "album" to "Single",
+                            "audioUrl" to audioResult.second,
+                            "coverUrl" to (coverResult?.second ?: ""),
+                            "uploadedBy" to userId,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                        firestore.collection("songs").add(song)
+                            .addOnSuccessListener {
+                                status = "Successfully uploaded"
+                                busy = false
+                            }
+                            .addOnFailureListener { error ->
+                                status = "Audio uploaded, but saving song details failed: ${error.localizedMessage ?: "Check Firestore rules."}"
+                                busy = false
+                            }
                     }
-                }, modifier = Modifier.fillMaxWidth(), enabled = pickedUri != null && !busy) {
+                }, modifier = Modifier.fillMaxWidth(), enabled = pickedUri != null && !busy && authReady) {
                     if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Default.CloudUpload, null)
                     Spacer(Modifier.width(8.dp))
                     Text(if (busy) "Uploading…" else "Upload to MyPlayer")
                 }
+                if (!authReady) Text("Connecting securely to Firebase…", color = Color.LightGray, fontSize = 12.sp)
             }
         }
         Text(status, color = Color.LightGray)
-        uploadedUrl?.let { url ->
-            Text("Upload complete. Cloud file URL:", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold)
-            Text(url, color = Color.White, fontSize = 12.sp)
-        }
-        Text("Only upload music you own or have permission to share. Upload limits and file rules are controlled by the storage service.", color = Color.Gray, fontSize = 12.sp)
+        Text("Only upload music you own or have permission to share.", color = Color.Gray, fontSize = 12.sp)
     }
 }
 
@@ -354,7 +435,7 @@ private fun uploadToCloudinary(context: android.content.Context, uri: Uri): Pair
             ?.bufferedReader()?.use { it.readText() }.orEmpty()
         if (code in 200..299) {
             val secureUrl = org.json.JSONObject(body).optString("secure_url").takeIf { it.isNotBlank() }
-            "Music uploaded successfully to Cloudinary." to secureUrl
+            "Audio uploaded to Cloudinary." to secureUrl
         } else {
             val detail = org.json.JSONObject(body).optString("message").takeIf { it.isNotBlank() }
             ("Upload failed (" + code + "): " + (detail ?: "Check that the Cloudinary preset is unsigned and allows audio uploads.")) to null
