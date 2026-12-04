@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "318374525154",
+    "project_id": "myplayer-b595f",
+    "storage_bucket": "myplayer-b595f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:318374525154:android:906633485a2ec5ff2d46bb",
+        "android_client_info": {
+          "package_name": "com.alonenitin.myplayer"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBQsFUfmdmAL22dwEw9Rf634fHbtPUA4P8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
