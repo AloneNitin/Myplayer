@@ -329,15 +329,15 @@ private fun uploadToCloudinary(context: android.content.Context, uri: Uri): Pair
         }
         DataOutputStream(connection.outputStream).use { out ->
             fun field(name: String, value: String) {
-                out.writeBytes("--" + boundary + "\\r\\n")
-                out.writeBytes("Content-Disposition: form-data; name=\\"" + name + "\\"\\r\\n\\r\\n")
+                out.writeBytes("--" + boundary + "\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\\"" + name + "\\"\r\n\r\n")
                 out.write(value.toByteArray(Charsets.UTF_8))
-                out.writeBytes("\\r\\n")
+                out.writeBytes("\r\n")
             }
             field("upload_preset", uploadPreset)
-            out.writeBytes("--" + boundary + "\\r\\n")
-            out.writeBytes("Content-Disposition: form-data; name=\\"file\\"; filename=\\"" + fileName.replace("\\"", "") + "\\"\\r\\n")
-            out.writeBytes("Content-Type: " + mime + "\\r\\n\\r\\n")
+            out.writeBytes("--" + boundary + "\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=\\"file\\"; filename=\\"" + fileName.replace("\\"", "") + "\\"\r\n")
+            out.writeBytes("Content-Type: " + mime + "\r\n\r\n")
             resolver.openInputStream(uri)?.use { input ->
                 val buffer = ByteArray(8192)
                 while (true) {
@@ -346,7 +346,7 @@ private fun uploadToCloudinary(context: android.content.Context, uri: Uri): Pair
                     out.write(buffer, 0, count)
                 }
             } ?: throw IllegalStateException("Cannot read the selected file.")
-            out.writeBytes("\\r\\n--" + boundary + "--\\r\\n")
+            out.writeBytes("\r\n--" + boundary + "--\r\n")
             out.flush()
         }
         val code = connection.responseCode
