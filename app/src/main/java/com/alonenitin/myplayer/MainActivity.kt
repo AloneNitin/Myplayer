@@ -330,13 +330,13 @@ private fun uploadToCloudinary(context: android.content.Context, uri: Uri): Pair
         DataOutputStream(connection.outputStream).use { out ->
             fun field(name: String, value: String) {
                 out.writeBytes("--" + boundary + "\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\\"" + name + "\\"\r\n\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=" + 34.toChar() + name + 34.toChar() + "\r\n\r\n")
                 out.write(value.toByteArray(Charsets.UTF_8))
                 out.writeBytes("\r\n")
             }
             field("upload_preset", uploadPreset)
             out.writeBytes("--" + boundary + "\r\n")
-            out.writeBytes("Content-Disposition: form-data; name=\\"file\\"; filename=\\"" + fileName.replace("\\"", "") + "\\"\r\n")
+            out.writeBytes("Content-Disposition: form-data; name=" + 34.toChar() + "file" + 34.toChar() + "; filename=" + 34.toChar() + fileName.replace(34.toChar().toString(), "") + 34.toChar() + "\r\n")
             out.writeBytes("Content-Type: " + mime + "\r\n\r\n")
             resolver.openInputStream(uri)?.use { input ->
                 val buffer = ByteArray(8192)
