@@ -4,6 +4,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.gms.google-services")
 }
+
+val releaseStorePath = System.getenv("MYPLAYER_KEYSTORE_PATH")
+val releaseStorePassword = System.getenv("MYPLAYER_KEYSTORE_PASSWORD")
+val releaseKeyAlias = System.getenv("MYPLAYER_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("MYPLAYER_KEY_PASSWORD")
+val releaseSigningConfigured = listOf(
+    releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword
+).all { !it.isNullOrBlank() }
+
 android {
     namespace = "com.alonenitin.myplayer"
     compileSdk = 35
@@ -13,6 +22,22 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "1.1"
+    }
+    signingConfigs {
+        create("release") {
+            if (releaseSigningConfigured) {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            if (releaseSigningConfigured) signingConfig = signingConfigs.getByName("release")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {
